@@ -1,0 +1,123 @@
+use crate::model::{WordEntry, WordList};
+use chrono::{DateTime, Utc};
+
+fn entry(list_id: &str, idx: usize, word: &str, sentence: &str) -> WordEntry {
+    WordEntry {
+        id: format!("{list_id}:{idx}"),
+        word: word.to_ascii_lowercase(),
+        display: word.to_string(),
+        sentence: Some(sentence.to_string()),
+        audio_path: None,
+        custom_phonemes: None,
+    }
+}
+
+pub fn builtin_starter_packs(now: DateTime<Utc>) -> Vec<WordList> {
+    vec![
+        WordList {
+            id: "builtin-grade-k".to_string(),
+            name: "Kindergarten Phonics Starter".to_string(),
+            week_label: "Starter Pack K".to_string(),
+            grade_level: "K".to_string(),
+            active: false,
+            builtin: true,
+            created_at: now,
+            words: vec![
+                entry("builtin-grade-k", 0, "cat", "The little cat took a nap in the sun."),
+                entry("builtin-grade-k", 1, "dog", "Our friendly dog likes to chase the ball."),
+                entry("builtin-grade-k", 2, "sun", "The bright sun shines in the blue sky."),
+                entry("builtin-grade-k", 3, "ship", "A big red ship sailed across the bay."),
+                entry("builtin-grade-k", 4, "play", "Can we go outside and play on the swings?"),
+                entry("builtin-grade-k", 5, "frog", "A green frog jumped onto the lily pad."),
+                entry("builtin-grade-k", 6, "star", "I saw a bright star twinkle at night."),
+                entry("builtin-grade-k", 7, "tree", "A bird built a nest in the tall tree."),
+                entry("builtin-grade-k", 8, "book", "Let us read a funny book before bed."),
+                entry("builtin-grade-k", 9, "fish", "The orange fish swims in the clear pond."),
+            ],
+        },
+        WordList {
+            id: "builtin-grade-1".to_string(),
+            name: "Grade 1 Digraphs & Magic E".to_string(),
+            week_label: "Starter Pack 1".to_string(),
+            grade_level: "1".to_string(),
+            active: false,
+            builtin: true,
+            created_at: now,
+            words: vec![
+                entry("builtin-grade-1", 0, "cake", "We baked a chocolate cake for her birthday."),
+                entry("builtin-grade-1", 1, "bike", "He rode his blue bike down the path."),
+                entry("builtin-grade-1", 2, "train", "The fast train whistled near the station."),
+                entry("builtin-grade-1", 3, "shell", "She found a shiny shell on the beach."),
+                entry("builtin-grade-1", 4, "light", "Please turn on the light so we can read."),
+                entry("builtin-grade-1", 5, "whale", "A giant whale splashed in the ocean."),
+                entry("builtin-grade-1", 6, "cheese", "The mouse nibbled a tiny piece of cheese."),
+                entry("builtin-grade-1", 7, "cloud", "A fluffy white cloud floated overhead."),
+                entry("builtin-grade-1", 8, "smile", "A warm smile makes everyone feel welcome."),
+                entry("builtin-grade-1", 9, "night", "Owls wake up when night falls."),
+            ],
+        },
+        WordList {
+            id: "builtin-grade-2".to_string(),
+            name: "Grade 2 Weekly Spelling Essentials".to_string(),
+            week_label: "Starter Pack 2".to_string(),
+            grade_level: "2".to_string(),
+            active: true, // Active by default so kids can start practicing immediately!
+            builtin: true,
+            created_at: now,
+            words: vec![
+                entry("builtin-grade-2", 0, "friend", "My best friend sits next to me in class."),
+                entry("builtin-grade-2", 1, "apple", "She packed a crisp red apple for lunch."),
+                entry("builtin-grade-2", 2, "school", "We walk to school together every morning."),
+                entry("builtin-grade-2", 3, "because", "We brought umbrellas because it might rain."),
+                entry("builtin-grade-2", 4, "happy", "The puppy was happy to see us come home."),
+                entry("builtin-grade-2", 5, "people", "Many people gathered to watch the parade."),
+                entry("builtin-grade-2", 6, "water", "Remember to drink plenty of water after sports."),
+                entry("builtin-grade-2", 7, "little", "A little squirrel climbed up the oak tree."),
+                entry("builtin-grade-2", 8, "bright", "The morning sun was warm and bright."),
+                entry("builtin-grade-2", 9, "listen", "Listen carefully to the sounds in the word."),
+            ],
+        },
+        WordList {
+            id: "builtin-grade-3".to_string(),
+            name: "Grade 3 Multisyllable & Patterns".to_string(),
+            week_label: "Starter Pack 3".to_string(),
+            grade_level: "3".to_string(),
+            active: false,
+            builtin: true,
+            created_at: now,
+            words: vec![
+                entry("builtin-grade-3", 0, "beautiful", "The rainbow looked beautiful after the storm."),
+                entry("builtin-grade-3", 1, "different", "Every snowflake has a different shape."),
+                entry("builtin-grade-3", 2, "together", "The team worked together to solve the puzzle."),
+                entry("builtin-grade-3", 3, "important", "Getting enough sleep is important for learning."),
+                entry("builtin-grade-3", 4, "remember", "Did you remember to bring your library book?"),
+                entry("builtin-grade-3", 5, "station", "Our train arrived right on time at the station."),
+                entry("builtin-grade-3", 6, "thought", "She thought carefully before raising her hand."),
+                entry("builtin-grade-3", 7, "squirrel", "The squirrel hid acorns under the fallen leaves."),
+                entry("builtin-grade-3", 8, "calendar", "We marked the school trip on the kitchen calendar."),
+                entry("builtin-grade-3", 9, "favorite", "Blueberry pancakes are my favorite breakfast."),
+            ],
+        },
+        WordList {
+            id: "builtin-grade-4-5".to_string(),
+            name: "Grade 4–5 Spelling Bee Challenge".to_string(),
+            week_label: "Starter Pack 4–5".to_string(),
+            grade_level: "4-5".to_string(),
+            active: false,
+            builtin: true,
+            created_at: now,
+            words: vec![
+                entry("builtin-grade-4-5", 0, "knowledge", "Reading every day builds lasting knowledge."),
+                entry("builtin-grade-4-5", 1, "necessary", "A helmet is necessary whenever you ride a bike."),
+                entry("builtin-grade-4-5", 2, "environment", "Planting trees helps protect our local environment."),
+                entry("builtin-grade-4-5", 3, "imagination", "Her vivid imagination turned cardboard into a spaceship."),
+                entry("builtin-grade-4-5", 4, "rhythm", "We clapped along to the steady rhythm of the drum."),
+                entry("builtin-grade-4-5", 5, "neighbor", "Our kind neighbor watered the garden while we traveled."),
+                entry("builtin-grade-4-5", 6, "separate", "Please separate the paper from the plastic recycling."),
+                entry("builtin-grade-4-5", 7, "temperature", "The temperature dropped quickly after sunset."),
+                entry("builtin-grade-4-5", 8, "curious", "The curious kitten peeked inside the open box."),
+                entry("builtin-grade-4-5", 9, "adventure", "Every new chapter felt like an exciting adventure."),
+            ],
+        },
+    ]
+}

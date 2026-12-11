@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.sumoward.kids-spelling-bee",
+  "name": "Kids Spelling Bee",
+  "version": "0.1.0",
+  "author": "Brian Ward",
+  "license": "MIT",
+  "description": "Offline spoken phonics & weekly spelling bee for kids with parent-managed word lists and Rust spaced repetition.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Kids Spelling Bee",
+    "description": "Offline spoken phonics & weekly spelling bee for kids with parent-managed word lists and Rust spaced repetition.",
+    "category": "Kids",
+    "allowMultiple": false,
+    "defaultSection": "center",
+    "defaults": {
+      "showStreakInBar": true,
+      "dailyGoal": 10,
+      "speechRate": 0.9
+    },
+    "schema": [
+      {
+        "key": "showStreakInBar",
+        "type": "boolean",
+        "label": "Show streak and remaining words in bar",
+        "defaultValue": true,
+        "description": "Display today's practice streak and remaining words beside the bar icon."
+      },
+      {
+        "key": "dailyGoal",
+        "type": "number",
+        "label": "Daily word goal",
+        "defaultValue": 10,
+        "description": "Target number of words to spell correctly each day."
+      },
+      {
+        "key": "speechRate",
+        "type": "number",
+        "label": "Speech rate",
+        "defaultValue": 0.9,
+        "description": "Offline TTS speed multiplier (0.6 slower to 1.4 faster)."
+      }
+    ]
+  }
+}
