@@ -1,2 +1,106 @@
-# omarchy-kids-spelling-bee
-Offline Rust + QML Omarchy Quattro Kids Phonics &amp; Weekly Spelling Bee shell plugin
+# Kids Phonics & Weekly Spelling Bee
+
+An offline, Rust-backed Omarchy Quattro shell plugin (`io.github.sumoward.kids-spelling-bee`) for kids' spoken phonics and weekly school spelling practice.
+
+## Features
+
+- **Offline Spoken Spelling & Phonics**: Speaks words, slower pronunciations, and example sentences using local TTS (`piper`, `espeak-ng`, or `spd-say`) or optional prerecorded audio files — zero cloud calls.
+- **Weekly School Word Lists**: Parents can import weekly lists in plain text (`word | example sentence`, numbered, or comma-separated) or JSON, alongside built-in Kindergarten through Grade 5 starter packs.
+- **Spaced Repetition & Tricky-Letter Tracking**: Rust SM-2-style scheduler prioritizes overdue and tricky words and identifies mistake patterns (`ie/ei` swaps, missing silent `e`, double letters, digraphs, vowel teams, transpositions).
+- **Progressive Phonics Hints**: 4-level local hint ladder with syllable splits, first/last letter reveal, phoneme chunk chips (`sh`, `igh`, `tion`, `ea`, silent `e`, doubles), and study flash.
+- **Parent PIN Protection**: Optional Argon2id-hashed parent PIN with lockout cooldown. PINs are transmitted only over stdin JSON-lines and never passed on command-line arguments.
+- **Native Omarchy Quattro UI**: Bar widget showing today's streak and remaining daily goal, anchored practice/progress/parents panel, and a distraction-free fullscreen Spelling Bee overlay.
+
+## Dependencies
+
+### Build Dependencies
+- **Rust & Cargo** (`rustc` / `cargo`) to compile the native backend (`rust/`).
+
+### Optional Runtime Dependencies (Offline Speech)
+Install at least one local speech engine for spoken words (the plugin still works visually without one):
+- `espeak-ng` (easiest, lightweight: `sudo pacman -S espeak-ng`)
+- `piper` + a local `.onnx` voice model (neural offline TTS)
+- `speech-dispatcher` (`spd-say`)
+- For `piper` or prerecorded `.wav`/`.ogg`/`.flac` word audio: `pw-play` (PipeWire), `paplay` (PulseAudio), or `aplay` (ALSA).
+
+## Install
+
+```bash
+omarchy plugin add https://github.com/sumoward/omarchy-kids-spelling-bee.git --enable
+cd ~/.config/omarchy/plugins/io.github.sumoward.kids-spelling-bee
+./build.sh
+omarchy restart shell
+```
+
+## Usage
+
+- **Left-click** the bar widget to open the Practice / Progress / Parents panel.
+- **Right-click** the bar widget (or click **Fullscreen**) to open the distraction-free fullscreen Spelling Bee overlay.
+- **Keyboard shortcuts (Fullscreen Overlay)**:
+  - `Enter`: Check spelling / advance to next word
+  - `Ctrl+R`: Replay word audio
+  - `Ctrl+S`: Speak word slowly
+  - `Ctrl+H`: Next progressive phonics hint (1–4)
+  - `Esc`: Close overlay
+- **IPC commands**:
+  ```bash
+  omarchy-shell ipc call io.github.sumoward.kids-spelling-bee toggle
+  omarchy-shell ipc call io.github.sumoward.kids-spelling-bee overlay
+  ```
+
+### Importing Weekly Word Lists
+
+In the **Parents** tab, paste either:
+
+Plain text:
+```text
+# Week 12
+1. friend | My best friend sits next to me.
+2. apple | She packed a crisp red apple.
+school, because, bright
+```
+
+Or JSON:
+```json
+{
+  "name": "Week 12",
+  "grade_level": "2",
+  "words": [
+    { "word": "friend", "sentence": "My best friend sits next to me." },
+    "apple",
+    "because"
+  ]
+}
+```
+
+State is stored locally at `~/.local/share/omarchy-kids-spelling-bee/state.json`.
+
+## Update
+
+```bash
+omarchy plugin update io.github.sumoward.kids-spelling-bee
+cd ~/.config/omarchy/plugins/io.github.sumoward.kids-spelling-bee
+./build.sh
+omarchy restart shell
+```
+
+## Uninstall
+
+```bash
+omarchy plugin remove io.github.sumoward.kids-spelling-bee
+```
+
+To also remove saved spelling progress and custom word lists:
+```bash
+rm -rf ~/.local/share/omarchy-kids-spelling-bee
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE).
+
+## Documentation
+
+- **Wiki:** [Kids Phonics & Weekly Spelling Bee Wiki](https://github.com/sumoward/omarchy-kids-spelling-bee/wiki)
+- **AI & Agent Lessons Learned:** [AI Lessons Learned](https://github.com/sumoward/omarchy-kids-spelling-bee/wiki/AI-Lessons-Learned)
+- **Source branch:** The full plugin implementation lives on the [`main`](https://github.com/sumoward/omarchy-kids-spelling-bee/tree/main) branch.
