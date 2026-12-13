@@ -148,8 +148,23 @@ pub fn load_existing_read_only(path: &Path) -> Result<Option<AppState>, StorageE
     if !path.is_file() {
         return Ok(None);
     }
-    let raw = fs::read_to_string(path)?;
+    let mut file = File::open(path)?;
+    let mut raw = String::new();
+    file.read_to_string(&mut raw)?;
     let mut state: AppState = serde_json::from_str(&raw)?;
+    // Best-effort permission migration on first widget load (e.g. bar `module`
+    // startup) once the file is validated as AppState. Errors are ignored so
+    // read-only state overrides continue to load cleanly.
+    if let Some(parent) = path.parent() {
+        if is_dedicated_app_dir(parent) {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+            }
+        }
+    }
+    tighten_open_file_permissions(&file);
     state.normalize_today(Utc::now().date_naive());
     Ok(Some(state))
 }
@@ -410,5 +425,30 @@ mod tests {
 
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_existing_read_only_migrates_pre_upgrade_permissions() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("omarchy-spelling-bee-ro-mig-{nanos}"));
+        let dir = root.join(APP_DATA_DIR_NAME);
+        let state_path = dir.join("state.json");
+
+        let _ = load_or_init(&state_path).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&state_path, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let loaded = load_existing_read_only(&state_path).unwrap();
+        assert!(loaded.is_some());
+        assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(
+            fs::metadata(&state_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
