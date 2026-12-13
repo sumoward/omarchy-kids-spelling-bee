@@ -5,7 +5,7 @@ use crate::model::{
 use crate::phonics::{build_hint, split_syllables};
 use crate::pin::{hash_pin, PinGuard};
 use crate::srs::{build_practice_queue, count_due_and_tricky, submit_answer};
-use crate::storage::save_atomic;
+use crate::storage::{load_or_init, with_locked_state};
 use crate::tts::{detect_capabilities, speak_word};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -121,9 +121,51 @@ pub fn handle_request(
 ) -> Response {
     let id = req.id.clone();
     let now = Utc::now();
-    state.normalize_today(now.date_naive());
 
-    let result: Result<(Value, bool), String> = match req.cmd.as_str() {
+    if req.cmd == "speak" {
+        let Some(word_id) = req.params.get("word_id").and_then(Value::as_str) else {
+            return Response::err(id, "missing 'word_id'");
+        };
+        let mode = req
+            .params
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or("word");
+        let latest = match load_or_init(state_path) {
+            Ok(s) => s,
+            Err(err) => return Response::err(id, format!("failed to load state: {err}")),
+        };
+        *state = latest;
+        return match state.find_word_by_id(word_id) {
+            Some((_, entry)) => {
+                let outcome = speak_word(entry, mode, &state.settings);
+                Response::ok(id, serde_json::to_value(outcome).unwrap_or(Value::Null))
+            }
+            None => Response::err(id, format!("unknown word_id '{word_id}'")),
+        };
+    }
+
+    let tx = with_locked_state(state_path, |staged| {
+        staged.normalize_today(now.date_naive());
+        dispatch_command(&req, staged, pin_guard, now)
+    });
+
+    match tx {
+        Ok((latest, data)) => {
+            *state = latest;
+            Response::ok(id, data)
+        }
+        Err(msg) => Response::err(id, msg),
+    }
+}
+
+fn dispatch_command(
+    req: &Request,
+    state: &mut AppState,
+    pin_guard: &mut PinGuard,
+    now: chrono::DateTime<Utc>,
+) -> Result<(Value, bool), String> {
+    match req.cmd.as_str() {
         "status" => Ok((
             json!({
                 "summary": build_module_summary(state),
@@ -176,7 +218,7 @@ pub fn handle_request(
 
         "get_hint" => {
             let Some(word_id) = req.params.get("word_id").and_then(Value::as_str) else {
-                return Response::err(id, "missing 'word_id'");
+                return Err("missing 'word_id'".to_string());
             };
             let level = req
                 .params
@@ -200,10 +242,10 @@ pub fn handle_request(
 
         "check_answer" => {
             let Some(word_id) = req.params.get("word_id").and_then(Value::as_str) else {
-                return Response::err(id, "missing 'word_id'");
+                return Err("missing 'word_id'".to_string());
             };
             let Some(typed) = req.params.get("typed").and_then(Value::as_str) else {
-                return Response::err(id, "missing 'typed'");
+                return Err("missing 'typed'".to_string());
             };
             let hints_used = req
                 .params
@@ -229,7 +271,7 @@ pub fn handle_request(
 
         "speak" => {
             let Some(word_id) = req.params.get("word_id").and_then(Value::as_str) else {
-                return Response::err(id, "missing 'word_id'");
+                return Err("missing 'word_id'".to_string());
             };
             let mode = req
                 .params
@@ -330,7 +372,7 @@ pub fn handle_request(
         "set_pin" => {
             let current = req.params.get("current_pin").and_then(Value::as_str);
             let Some(new_pin) = req.params.get("new_pin").and_then(Value::as_str) else {
-                return Response::err(id, "missing 'new_pin'");
+                return Err("missing 'new_pin'".to_string());
             };
             pin_guard
                 .check_and_verify(state.parent_pin_hash.as_deref(), current)
@@ -417,7 +459,7 @@ pub fn handle_request(
         "set_list_active" => {
             let pin = req.params.get("pin").and_then(Value::as_str);
             let Some(list_id) = req.params.get("list_id").and_then(Value::as_str) else {
-                return Response::err(id, "missing 'list_id'");
+                return Err("missing 'list_id'".to_string());
             };
             let active = req
                 .params
@@ -447,7 +489,7 @@ pub fn handle_request(
         "delete_list" => {
             let pin = req.params.get("pin").and_then(Value::as_str);
             let Some(list_id) = req.params.get("list_id").and_then(Value::as_str) else {
-                return Response::err(id, "missing 'list_id'");
+                return Err("missing 'list_id'".to_string());
             };
             pin_guard
                 .check_and_verify(state.parent_pin_hash.as_deref(), pin)
@@ -509,18 +551,6 @@ pub fn handle_request(
         }
 
         other => Err(format!("unknown command '{other}'")),
-    };
-
-    match result {
-        Ok((data, dirty)) => {
-            if dirty {
-                if let Err(err) = save_atomic(state_path, state) {
-                    return Response::err(id, format!("failed to persist state: {err}"));
-                }
-            }
-            Response::ok(id, data)
-        }
-        Err(msg) => Response::err(id, msg),
     }
 }
 
@@ -684,6 +714,66 @@ mod tests {
             &mut guard,
         );
         assert!(r_del.ok);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn independent_panels_do_not_overwrite_each_others_saved_changes() {
+        let path = temp_state_path("multi-panel");
+        let mut panel_a_state = load_or_init(&path).unwrap();
+        let mut panel_b_state = load_or_init(&path).unwrap();
+        let mut guard_a = PinGuard::default();
+        let mut guard_b = PinGuard::default();
+
+        // Panel A answers a word and saves progress.
+        let r_next = handle_request(
+            Request {
+                id: Some("a1".into()),
+                cmd: "next_word".into(),
+                params: json!({}),
+            },
+            &mut panel_a_state,
+            &path,
+            &mut guard_a,
+        );
+        assert!(r_next.ok);
+        let word_id = r_next.data.unwrap()["word_id"].as_str().unwrap().to_string();
+        let expected = panel_a_state.find_word_by_id(&word_id).unwrap().1.word.clone();
+
+        let r_ans = handle_request(
+            Request {
+                id: Some("a2".into()),
+                cmd: "check_answer".into(),
+                params: json!({ "word_id": word_id, "typed": expected, "hints_used": 0 }),
+            },
+            &mut panel_a_state,
+            &path,
+            &mut guard_a,
+        );
+        assert!(r_ans.ok);
+        assert_eq!(panel_a_state.stats.today_completed, 1);
+
+        // Panel B still holds stale in-memory state (0 completed), then updates settings.
+        assert_eq!(panel_b_state.stats.today_completed, 0);
+        let r_set = handle_request(
+            Request {
+                id: Some("b1".into()),
+                cmd: "update_settings".into(),
+                params: json!({ "daily_goal": 15 }),
+            },
+            &mut panel_b_state,
+            &path,
+            &mut guard_b,
+        );
+        assert!(r_set.ok);
+
+        // Both Panel A's completed word and Panel B's daily_goal must be preserved on disk.
+        let reloaded = load_or_init(&path).unwrap();
+        assert_eq!(reloaded.stats.today_completed, 1);
+        assert_eq!(reloaded.settings.daily_goal, 15);
+        assert_eq!(panel_b_state.stats.today_completed, 1);
+        assert_eq!(panel_b_state.settings.daily_goal, 15);
 
         let _ = std::fs::remove_file(&path);
     }

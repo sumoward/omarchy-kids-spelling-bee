@@ -12,14 +12,23 @@ use pin::PinGuard;
 use protocol::{build_module_summary, handle_request, Request, Response};
 use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
-use storage::{default_state_path, load_or_init};
+use storage::{default_state_path, load_existing_read_only, load_or_init};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mode = args.first().map(String::as_str).unwrap_or("module");
 
     let state_path = default_state_path();
-    let mut state = match load_or_init(&state_path) {
+    let state_res = if mode == "module" {
+        match load_existing_read_only(&state_path) {
+            Ok(Some(existing)) => Ok(existing),
+            Ok(None) => load_or_init(&state_path),
+            Err(err) => Err(err),
+        }
+    } else {
+        load_or_init(&state_path)
+    };
+    let mut state = match state_res {
         Ok(s) => s,
         Err(err) => {
             let resp = Response::err(None, format!("failed to load state: {err}"));
