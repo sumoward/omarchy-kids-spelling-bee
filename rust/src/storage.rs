@@ -2,6 +2,7 @@ use crate::model::{AppState, ProfileStats, Settings, STATE_SCHEMA_VERSION};
 use crate::starter_packs::builtin_starter_packs;
 use chrono::Utc;
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -9,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
+const APP_DATA_DIR_NAME: &str = "omarchy-kids-spelling-bee";
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Error)]
@@ -32,7 +34,11 @@ pub fn default_state_path() -> PathBuf {
         }
     }
     let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join("omarchy-kids-spelling-bee").join("state.json")
+    base.join(APP_DATA_DIR_NAME).join("state.json")
+}
+
+fn is_dedicated_app_dir(dir: &Path) -> bool {
+    dir.file_name() == Some(OsStr::new(APP_DATA_DIR_NAME))
 }
 
 fn ensure_private_dir(parent: &Path) -> Result<(), std::io::Error> {
@@ -48,11 +54,14 @@ fn ensure_private_dir(parent: &Path) -> Result<(), std::io::Error> {
             builder.mode(0o700);
         }
         builder.create(parent)?;
+        return Ok(());
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if parent != std::env::temp_dir() {
+        // Only tighten permissions on an already-existing directory when it is
+        // the dedicated app-owned data directory; preserve caller-owned override parents.
+        if is_dedicated_app_dir(parent) {
             let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
         }
     }
@@ -63,11 +72,44 @@ fn tighten_file_permissions(path: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+        if let Ok(meta) = fs::symlink_metadata(path) {
+            if meta.file_type().is_file() {
+                let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+            }
+        }
     }
 }
 
-fn lock_path_for(path: &Path) -> PathBuf {
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn is_shared_writable_dir(dir: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = fs::metadata(dir) {
+            return (meta.permissions().mode() & 0o022) != 0;
+        }
+    }
+    let _ = dir;
+    false
+}
+
+fn private_lock_dir() -> PathBuf {
+    dirs::runtime_dir()
+        .or_else(dirs::data_local_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(APP_DATA_DIR_NAME)
+        .join("locks")
+}
+
+fn lock_path_for(path: &Path) -> Result<PathBuf, std::io::Error> {
     let file_name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -76,14 +118,45 @@ fn lock_path_for(path: &Path) -> PathBuf {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    parent.join(format!(".{file_name}.lock"))
+
+    if is_shared_writable_dir(parent) {
+        let lock_dir = private_lock_dir();
+        if !lock_dir.exists() {
+            let mut builder = DirBuilder::new();
+            builder.recursive(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder.create(&lock_dir)?;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&lock_dir, fs::Permissions::from_mode(0o700));
+        }
+        let canonical_parent = fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+        let key = format!("{}/{file_name}", canonical_parent.to_string_lossy());
+        return Ok(lock_dir.join(format!("{:016x}.lock", fnv1a64(key.as_bytes()))));
+    }
+
+    Ok(parent.join(format!(".{file_name}.lock")))
 }
 
 fn open_lock_file(path: &Path) -> Result<File, StorageError> {
     if let Some(parent) = path.parent() {
         ensure_private_dir(parent)?;
     }
-    let lock_path = lock_path_for(path);
+    let lock_path = lock_path_for(path)?;
+    if let Ok(meta) = fs::symlink_metadata(&lock_path) {
+        if meta.file_type().is_symlink() {
+            return Err(StorageError::Io(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "refusing to follow symlink at lock path",
+            )));
+        }
+    }
     let mut opts = OpenOptions::new();
     opts.read(true).write(true).create(true);
     #[cfg(unix)]
@@ -92,7 +165,11 @@ fn open_lock_file(path: &Path) -> Result<File, StorageError> {
         opts.mode(0o600);
     }
     let file = opts.open(&lock_path)?;
-    tighten_file_permissions(&lock_path);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+    }
     Ok(file)
 }
 
@@ -212,20 +289,19 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
-    fn enforces_private_permissions_on_create_and_upgrade() {
+    fn enforces_private_permissions_on_app_dir_and_state_file() {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("omarchy-spelling-bee-perms-{nanos}"));
+        let root = std::env::temp_dir().join(format!("omarchy-spelling-bee-perms-{nanos}"));
+        let dir = root.join(APP_DATA_DIR_NAME);
         let path = dir.join("state.json");
 
-        // Initial creation sets 0700 on data dir and 0600 on state file.
+        // Initial creation sets 0700 on dedicated app data dir and 0600 on state file.
         let state = load_or_init(&path).unwrap();
-        let dir_mode = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
-        let file_mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(dir_mode, 0o700);
-        assert_eq!(file_mode, 0o600);
+        assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
 
         // Simulate permissive pre-upgrade permissions and verify load tightens them.
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
@@ -238,6 +314,30 @@ mod tests {
         save_atomic(&path, &state).unwrap();
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
 
-        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn preserves_existing_caller_owned_override_parent_permissions() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let override_dir =
+            std::env::temp_dir().join(format!("omarchy-spelling-bee-shared-{nanos}"));
+        fs::create_dir_all(&override_dir).unwrap();
+        fs::set_permissions(&override_dir, fs::Permissions::from_mode(0o750)).unwrap();
+
+        let path = override_dir.join("state.json");
+        let _ = load_or_init(&path).unwrap();
+
+        // Caller-owned override parent retains its mode while state file is 0600.
+        assert_eq!(
+            fs::metadata(&override_dir).unwrap().permissions().mode() & 0o777,
+            0o750
+        );
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+
+        let _ = fs::remove_dir_all(&override_dir);
     }
 }
