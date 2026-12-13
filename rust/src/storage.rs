@@ -4,7 +4,7 @@ use chrono::Utc;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -68,11 +68,49 @@ fn ensure_private_dir(parent: &Path) -> Result<(), std::io::Error> {
     Ok(())
 }
 
-fn tighten_file_permissions(path: &Path) {
+#[cfg(unix)]
+const fn o_nofollow_flag() -> i32 {
+    #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
+    {
+        0o100000
+    }
+    #[cfg(all(
+        target_os = "linux",
+        not(any(target_arch = "aarch64", target_arch = "arm"))
+    ))]
+    {
+        0o400000
+    }
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd"
+    ))]
+    {
+        0x0100
+    }
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd"
+    )))]
+    {
+        0
+    }
+}
+
+fn tighten_open_file_permissions(file: &File) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+        if let Ok(meta) = file.metadata() {
+            if meta.is_file() {
+                let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+            }
+        }
     }
 }
 
@@ -93,28 +131,27 @@ fn open_lock_file(path: &Path) -> Result<File, StorageError> {
         ensure_private_dir(parent)?;
     }
     let lock_path = lock_path_for(path);
-    if let Ok(meta) = fs::symlink_metadata(&lock_path) {
-        if meta.file_type().is_symlink() {
-            return Err(StorageError::Io(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "refusing to follow symlink at lock path",
-            )));
-        }
-    }
     let mut opts = OpenOptions::new();
     opts.read(true).write(true).create(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
+        opts.custom_flags(o_nofollow_flag());
     }
     let file = opts.open(&lock_path)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
-    }
+    tighten_open_file_permissions(&file);
     Ok(file)
+}
+
+pub fn load_existing_read_only(path: &Path) -> Result<Option<AppState>, StorageError> {
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let raw = fs::read_to_string(path)?;
+    let mut state: AppState = serde_json::from_str(&raw)?;
+    state.normalize_today(Utc::now().date_naive());
+    Ok(Some(state))
 }
 
 fn load_or_init_unlocked(path: &Path) -> Result<AppState, StorageError> {
@@ -122,9 +159,12 @@ fn load_or_init_unlocked(path: &Path) -> Result<AppState, StorageError> {
         ensure_private_dir(parent)?;
     }
     if path.is_file() {
-        tighten_file_permissions(path);
-        let raw = fs::read_to_string(path)?;
+        let mut file = File::open(path)?;
+        let mut raw = String::new();
+        file.read_to_string(&mut raw)?;
         let mut state: AppState = serde_json::from_str(&raw)?;
+        // Tighten permissions via the opened fd only after validating the JSON as AppState.
+        tighten_open_file_permissions(&file);
         state.normalize_today(Utc::now().date_naive());
         return Ok(state);
     }
@@ -177,6 +217,7 @@ fn save_atomic_unlocked(path: &Path, state: &AppState) -> Result<(), StorageErro
             opts.mode(0o600);
         }
         let mut file = opts.open(&tmp_path)?;
+        tighten_open_file_permissions(&file);
         file.write_all(&serialized)?;
         file.write_all(b"\n")?;
         file.sync_all()?;
@@ -193,7 +234,6 @@ fn save_atomic_unlocked(path: &Path, state: &AppState) -> Result<(), StorageErro
         return Err(StorageError::Io(err));
     }
 
-    tighten_file_permissions(path);
     Ok(())
 }
 
@@ -203,6 +243,7 @@ pub fn load_or_init(path: &Path) -> Result<AppState, StorageError> {
     load_or_init_unlocked(path)
 }
 
+#[cfg(test)]
 pub fn save_atomic(path: &Path, state: &AppState) -> Result<(), StorageError> {
     let lock_file = open_lock_file(path)?;
     lock_file.lock()?;
@@ -283,5 +324,91 @@ mod tests {
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
 
         let _ = fs::remove_dir_all(&override_dir);
+    }
+
+    #[test]
+    fn refuses_symlink_lock_path_without_changing_target_permissions() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("omarchy-spelling-bee-locklink-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        let target = dir.join("unrelated.txt");
+        fs::write(&target, "hello").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let state_path = dir.join("state.json");
+        let lock_path = lock_path_for(&state_path);
+        std::os::unix::fs::symlink(&target, &lock_path).unwrap();
+
+        assert!(open_lock_file(&state_path).is_err());
+        assert_eq!(
+            fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_symlinked_state_does_not_change_target_permissions_and_valid_state_tightens() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("omarchy-spelling-bee-statelink-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        // Non-state file behind a symlink must fail JSON parse without chmod.
+        let unrelated = dir.join("unrelated.txt");
+        fs::write(&unrelated, "not json").unwrap();
+        fs::set_permissions(&unrelated, fs::Permissions::from_mode(0o644)).unwrap();
+        let bad_link = dir.join("bad-state.json");
+        std::os::unix::fs::symlink(&unrelated, &bad_link).unwrap();
+
+        assert!(load_or_init(&bad_link).is_err());
+        assert_eq!(
+            fs::metadata(&unrelated).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
+
+        // Valid state file behind a symlink is tightened to 0600 after validation.
+        let real_state = dir.join("real-state.json");
+        let _ = load_or_init(&real_state).unwrap();
+        fs::set_permissions(&real_state, fs::Permissions::from_mode(0o644)).unwrap();
+        let good_link = dir.join("good-state.json");
+        std::os::unix::fs::symlink(&real_state, &good_link).unwrap();
+
+        let _ = load_or_init(&good_link).unwrap();
+        assert_eq!(
+            fs::metadata(&real_state).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_existing_read_only_works_in_read_only_directory_without_lock_file() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("omarchy-spelling-bee-ro-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        let state_path = dir.join("state.json");
+        let created = load_or_init(&state_path).unwrap();
+        let _ = fs::remove_file(lock_path_for(&state_path));
+
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+        let loaded = load_existing_read_only(&state_path).unwrap().unwrap();
+        assert_eq!(loaded.schema_version, created.schema_version);
+        assert_eq!(loaded.lists.len(), created.lists.len());
+
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = fs::remove_dir_all(&dir);
     }
 }
