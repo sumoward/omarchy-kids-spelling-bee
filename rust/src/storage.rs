@@ -89,21 +89,8 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     hash
 }
 
-fn is_shared_writable_dir(dir: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Ok(meta) = fs::metadata(dir) {
-            return (meta.permissions().mode() & 0o022) != 0;
-        }
-    }
-    let _ = dir;
-    false
-}
-
 fn private_lock_dir() -> PathBuf {
-    dirs::runtime_dir()
-        .or_else(dirs::data_local_dir)
+    dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join(APP_DATA_DIR_NAME)
         .join("locks")
@@ -119,29 +106,25 @@ fn lock_path_for(path: &Path) -> Result<PathBuf, std::io::Error> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
 
-    if is_shared_writable_dir(parent) {
-        let lock_dir = private_lock_dir();
-        if !lock_dir.exists() {
-            let mut builder = DirBuilder::new();
-            builder.recursive(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o700);
-            }
-            builder.create(&lock_dir)?;
-        }
+    let lock_dir = private_lock_dir();
+    if !lock_dir.exists() {
+        let mut builder = DirBuilder::new();
+        builder.recursive(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&lock_dir, fs::Permissions::from_mode(0o700));
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
         }
-        let canonical_parent = fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
-        let key = format!("{}/{file_name}", canonical_parent.to_string_lossy());
-        return Ok(lock_dir.join(format!("{:016x}.lock", fnv1a64(key.as_bytes()))));
+        builder.create(&lock_dir)?;
     }
-
-    Ok(parent.join(format!(".{file_name}.lock")))
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&lock_dir, fs::Permissions::from_mode(0o700));
+    }
+    let canonical_parent = fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+    let key = format!("{}/{file_name}", canonical_parent.to_string_lossy());
+    Ok(lock_dir.join(format!("{:016x}.lock", fnv1a64(key.as_bytes()))))
 }
 
 fn open_lock_file(path: &Path) -> Result<File, StorageError> {
