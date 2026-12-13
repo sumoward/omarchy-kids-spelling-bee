@@ -144,12 +144,30 @@ fn open_lock_file(path: &Path) -> Result<File, StorageError> {
     Ok(file)
 }
 
+fn tighten_existing_app_dir_permissions(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Some(parent) = path.parent() {
+            if is_dedicated_app_dir(parent) {
+                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+            }
+        }
+    }
+}
+
 pub fn load_existing_read_only(path: &Path) -> Result<Option<AppState>, StorageError> {
     if !path.is_file() {
         return Ok(None);
     }
-    let raw = fs::read_to_string(path)?;
+    let mut file = File::open(path)?;
+    let mut raw = String::new();
+    file.read_to_string(&mut raw)?;
     let mut state: AppState = serde_json::from_str(&raw)?;
+    // Best-effort permission migration on first widget load without requiring a lock file
+    // or failing on read-only mounts; only runs after validating the JSON as AppState.
+    tighten_open_file_permissions(&file);
+    tighten_existing_app_dir_permissions(path);
     state.normalize_today(Utc::now().date_naive());
     Ok(Some(state))
 }
@@ -410,5 +428,39 @@ mod tests {
 
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_existing_read_only_migrates_pre_upgrade_permissions_without_lock_file() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("omarchy-spelling-bee-migrate-{nanos}"));
+        let app_dir = root.join("omarchy-kids-spelling-bee");
+        fs::create_dir_all(&app_dir).unwrap();
+
+        let state_path = app_dir.join("state.json");
+        let _ = load_or_init(&state_path).unwrap();
+        let lock_path = lock_path_for(&state_path);
+        let _ = fs::remove_file(&lock_path);
+
+        // Simulate pre-upgrade permissive permissions on the dedicated app dir and state file.
+        fs::set_permissions(&app_dir, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&state_path, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let loaded = load_existing_read_only(&state_path).unwrap().unwrap();
+        assert_eq!(loaded.schema_version, STATE_SCHEMA_VERSION);
+        assert!(!lock_path.exists());
+        assert_eq!(
+            fs::metadata(&app_dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            fs::metadata(&state_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
