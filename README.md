@@ -1,5 +1,10 @@
 # Kids Phonics & Weekly Spelling Bee
 
+[![CI](https://github.com/sumoward/omarchy-kids-spelling-bee/actions/workflows/ci.yml/badge.svg)](https://github.com/sumoward/omarchy-kids-spelling-bee/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-1f7a4c.svg)](LICENSE)
+[![Omarchy](https://img.shields.io/badge/Omarchy-Quattro-2b6777.svg)](https://omarchy.org)
+[![Rust + QML](https://img.shields.io/badge/Stack-Rust%20%2B%20QML-dea584.svg)](rust/Cargo.toml)
+
 An offline, Rust-backed Omarchy Quattro shell plugin (`io.github.sumoward.kids-spelling-bee`) for kids' spoken phonics and weekly school spelling practice.
 
 ## Features
