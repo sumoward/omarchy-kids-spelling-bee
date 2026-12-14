@@ -19,6 +19,8 @@ pub enum StorageError {
     Io(#[from] std::io::Error),
     #[error("JSON serialization error: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("insecure permissions: {0}")]
+    InsecurePermissions(String),
 }
 
 impl From<StorageError> for String {
@@ -156,7 +158,58 @@ fn tighten_existing_app_dir_permissions(path: &Path) {
     }
 }
 
-pub fn load_existing_read_only(path: &Path) -> Result<Option<AppState>, StorageError> {
+fn verify_private_file_permissions(file: &File, path: &Path) -> Result<(), StorageError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let meta = file.metadata()?;
+        if meta.is_file() {
+            let mode = meta.permissions().mode() & 0o777;
+            if mode & 0o077 != 0 {
+                return Err(StorageError::InsecurePermissions(format!(
+                    "state file {} remains accessible to other users (mode {:04o}); refusing to load",
+                    path.display(),
+                    mode
+                )));
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (file, path);
+    }
+    Ok(())
+}
+
+fn verify_private_app_dir_permissions(path: &Path) -> Result<(), StorageError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Some(parent) = path.parent() {
+            if is_dedicated_app_dir(parent) {
+                let meta = fs::metadata(parent)?;
+                let mode = meta.permissions().mode() & 0o777;
+                if mode & 0o077 != 0 {
+                    return Err(StorageError::InsecurePermissions(format!(
+                        "app data directory {} remains accessible to other users (mode {:04o}); refusing to load",
+                        parent.display(),
+                        mode
+                    )));
+                }
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
+fn load_existing_read_only_inner(
+    path: &Path,
+    attempt_tighten: bool,
+) -> Result<Option<AppState>, StorageError> {
     if !path.is_file() {
         return Ok(None);
     }
@@ -164,12 +217,20 @@ pub fn load_existing_read_only(path: &Path) -> Result<Option<AppState>, StorageE
     let mut raw = String::new();
     file.read_to_string(&mut raw)?;
     let mut state: AppState = serde_json::from_str(&raw)?;
-    // Best-effort permission migration on first widget load without requiring a lock file
-    // or failing on read-only mounts; only runs after validating the JSON as AppState.
-    tighten_open_file_permissions(&file);
-    tighten_existing_app_dir_permissions(path);
+    // Tighten legacy permissions after validating the JSON as AppState, then
+    // verify the resulting mode so we never load state accessible to other users.
+    if attempt_tighten {
+        tighten_open_file_permissions(&file);
+        tighten_existing_app_dir_permissions(path);
+    }
+    verify_private_file_permissions(&file, path)?;
+    verify_private_app_dir_permissions(path)?;
     state.normalize_today(Utc::now().date_naive());
     Ok(Some(state))
+}
+
+pub fn load_existing_read_only(path: &Path) -> Result<Option<AppState>, StorageError> {
+    load_existing_read_only_inner(path, true)
 }
 
 fn load_or_init_unlocked(path: &Path) -> Result<AppState, StorageError> {
@@ -181,8 +242,11 @@ fn load_or_init_unlocked(path: &Path) -> Result<AppState, StorageError> {
         let mut raw = String::new();
         file.read_to_string(&mut raw)?;
         let mut state: AppState = serde_json::from_str(&raw)?;
-        // Tighten permissions via the opened fd only after validating the JSON as AppState.
+        // Tighten permissions via the opened fd only after validating the JSON as AppState,
+        // then verify resulting permissions before returning state.
         tighten_open_file_permissions(&file);
+        verify_private_file_permissions(&file, path)?;
+        verify_private_app_dir_permissions(path)?;
         state.normalize_today(Utc::now().date_naive());
         return Ok(state);
     }
@@ -460,6 +524,57 @@ mod tests {
             fs::metadata(&state_path).unwrap().permissions().mode() & 0o777,
             0o600
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn load_existing_read_only_declines_state_if_file_remains_accessible_to_other_users() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("omarchy-spelling-bee-permfail-file-{nanos}"));
+        let app_dir = root.join(APP_DATA_DIR_NAME);
+        fs::create_dir_all(&app_dir).unwrap();
+
+        let state_path = app_dir.join("state.json");
+        let _ = load_or_init(&state_path).unwrap();
+        fs::set_permissions(&app_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&state_path, fs::Permissions::from_mode(0o644)).unwrap();
+
+        // Simulate tightening failure (e.g. read-only mount or non-owned file): must decline to load.
+        let err = load_existing_read_only_inner(&state_path, false).unwrap_err();
+        assert!(matches!(err, StorageError::InsecurePermissions(_)));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn load_existing_read_only_declines_state_if_app_dir_remains_accessible_to_other_users() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("omarchy-spelling-bee-permfail-dir-{nanos}"));
+        let app_dir = root.join(APP_DATA_DIR_NAME);
+        fs::create_dir_all(&app_dir).unwrap();
+
+        let state_path = app_dir.join("state.json");
+        let _ = load_or_init(&state_path).unwrap();
+        fs::set_permissions(&state_path, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::set_permissions(&app_dir, fs::Permissions::from_mode(0o755)).unwrap();
+
+        // Simulate tightening failure on dedicated app dir: must decline to load.
+        let err = load_existing_read_only_inner(&state_path, false).unwrap_err();
+        assert!(matches!(err, StorageError::InsecurePermissions(_)));
+
+        // Once permissions are private (0700 / 0600), read-only load succeeds even without chmod.
+        fs::set_permissions(&app_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let loaded = load_existing_read_only_inner(&state_path, false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded.schema_version, STATE_SCHEMA_VERSION);
 
         let _ = fs::remove_dir_all(&root);
     }
