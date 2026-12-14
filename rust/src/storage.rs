@@ -237,6 +237,7 @@ fn load_or_init_unlocked(path: &Path) -> Result<AppState, StorageError> {
     if let Some(parent) = path.parent() {
         ensure_private_dir(parent)?;
     }
+    verify_private_app_dir_permissions(path)?;
     if path.is_file() {
         let mut file = File::open(path)?;
         let mut raw = String::new();
@@ -246,7 +247,6 @@ fn load_or_init_unlocked(path: &Path) -> Result<AppState, StorageError> {
         // then verify resulting permissions before returning state.
         tighten_open_file_permissions(&file);
         verify_private_file_permissions(&file, path)?;
-        verify_private_app_dir_permissions(path)?;
         state.normalize_today(Utc::now().date_naive());
         return Ok(state);
     }
