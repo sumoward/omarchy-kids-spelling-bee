@@ -40,9 +40,9 @@ Panel {
   property string parentMessage: ""
   property string importFormat: "text"
 
-  readonly property color fg: root.barForeground
+  readonly property color fg: root.barForeground || Commons.Color.bar.text
   readonly property color accentColor: Commons.Color.accent
-  readonly property color surfaceColor: Commons.Color.surface
+  readonly property color surfaceColor: Commons.Color.popups.background
   readonly property color mutedColor: Qt.rgba(fg.r, fg.g, fg.b, 0.65)
   readonly property color subtleBg: Qt.rgba(fg.r, fg.g, fg.b, 0.08)
   readonly property color borderCol: Qt.rgba(fg.r, fg.g, fg.b, 0.16)

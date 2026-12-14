@@ -204,7 +204,7 @@ BarWidget {
     visible: root.vertical || !root.showStreakInBar || !root.backendAvailable
     text: "★"
     slotSize: Commons.Style.bar.statusSlot
-    foreground: root.barForeground
+    foreground: root.barForeground || Commons.Color.bar.text
     dimmed: root.backendChecked && !root.backendAvailable
     tooltipText: root.backendChecked && !root.backendAvailable
       ? ("Kids Spelling Bee unavailable\n" + root.backendError)
@@ -221,7 +221,7 @@ BarWidget {
     bar: root.bar
     visible: !root.vertical && root.showStreakInBar && root.backendAvailable
     text: root.barText
-    foreground: root.barForeground
+    foreground: root.barForeground || Commons.Color.bar.text
     tooltipText: root.summaryTooltip + "\nLeft-click: Panel · Right-click: Fullscreen Bee"
     onPressed: function(buttonCode) {
       if (buttonCode === Qt.RightButton) root.openOverlay()

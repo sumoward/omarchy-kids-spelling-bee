@@ -27,7 +27,7 @@ PanelWindow {
   readonly property color bg: Commons.Color.background
   readonly property color fg: Commons.Color.foreground
   readonly property color accent: Commons.Color.accent
-  readonly property color surface: Commons.Color.surface
+  readonly property color surface: Commons.Color.popups.background
   readonly property color muted: Qt.rgba(fg.r, fg.g, fg.b, 0.65)
   readonly property string uiFont: root.bar ? root.bar.fontFamily : Commons.Style.font.family
 
