@@ -103,3 +103,10 @@ rm -rf ~/.local/share/omarchy-kids-spelling-bee
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Documentation
+
+- Wiki: https://github.com/sumoward/omarchy-kids-spelling-bee/wiki
+- Contributing: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Security: [SECURITY.md](SECURITY.md)
+- Code of conduct: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
