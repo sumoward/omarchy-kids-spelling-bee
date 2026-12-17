@@ -8,6 +8,15 @@ import qs.Commons as Commons
 
 PanelWindow {
   id: root
+  // Financial Times look and feel (Brian, 2026-12-17)
+  readonly property color ftPaper: "#fff1e5"
+  readonly property color ftCard: "#fff7ef"
+  readonly property color ftInk: "#33302e"
+  readonly property color ftMuted: "#66605c"
+  readonly property color ftClaret: "#990f3d"
+  readonly property color ftTeal: "#0d7680"
+  readonly property color ftRule: "#ccc1b7"
+  readonly property string ftSerif: "Georgia"
 
   property string moduleName: "io.github.sumoward.kids-spelling-bee"
   property var bar: null
@@ -24,10 +33,10 @@ PanelWindow {
   property var lastAnswer: null
   property string feedbackText: ""
 
-  readonly property color bg: Commons.Color.background
-  readonly property color fg: Commons.Color.foreground
-  readonly property color accent: Commons.Color.accent
-  readonly property color surface: Commons.Color.popups.background
+  readonly property color bg: root.ftPaper
+  readonly property color fg: root.ftInk
+  readonly property color accent: root.ftTeal
+  readonly property color surface: root.ftCard
   readonly property color muted: Qt.rgba(fg.r, fg.g, fg.b, 0.65)
   readonly property string uiFont: root.bar ? root.bar.fontFamily : Commons.Style.font.family
 
@@ -172,7 +181,7 @@ PanelWindow {
         Text {
           text: "★ Kids Spelling Bee"
           color: root.fg
-          font.family: root.uiFont
+          font.family: root.ftSerif
           font.pixelSize: Commons.Style.space(22)
           font.bold: true
           Layout.fillWidth: true

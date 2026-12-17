@@ -9,6 +9,15 @@ import qs.Ui
 
 Panel {
   id: root
+  // Financial Times look and feel (Brian, 2026-12-17)
+  readonly property color ftPaper: "#fff1e5"
+  readonly property color ftCard: "#fff7ef"
+  readonly property color ftInk: "#33302e"
+  readonly property color ftMuted: "#66605c"
+  readonly property color ftClaret: "#990f3d"
+  readonly property color ftTeal: "#0d7680"
+  readonly property color ftRule: "#ccc1b7"
+  readonly property string ftSerif: "Georgia"
   moduleName: "io.github.sumoward.kids-spelling-bee"
   manageIpc: false
 
@@ -40,9 +49,9 @@ Panel {
   property string parentMessage: ""
   property string importFormat: "text"
 
-  readonly property color fg: root.barForeground || Commons.Color.bar.text
-  readonly property color accentColor: Commons.Color.accent
-  readonly property color surfaceColor: Commons.Color.popups.background
+  readonly property color fg: root.ftInk
+  readonly property color accentColor: root.ftTeal
+  readonly property color surfaceColor: root.ftCard
   readonly property color mutedColor: Qt.rgba(fg.r, fg.g, fg.b, 0.65)
   readonly property color subtleBg: Qt.rgba(fg.r, fg.g, fg.b, 0.08)
   readonly property color borderCol: Qt.rgba(fg.r, fg.g, fg.b, 0.16)
@@ -312,6 +321,7 @@ Panel {
     contentWidth: panel.fittedContentWidth(Commons.Style.space(460))
     contentHeight: panel.fittedContentHeight(Math.min(Commons.Style.space(580), mainCol.implicitHeight))
 
+    Rectangle { anchors.fill: parent; color: root.ftPaper; border.color: root.ftRule; border.width: 1; z: -1 }
     PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
@@ -331,7 +341,7 @@ Panel {
           Text {
             text: "★ Kids Spelling Bee"
             color: root.fg
-            font.family: root.uiFont
+            font.family: root.ftSerif
             font.pixelSize: Commons.Style.font.subtitle
             font.bold: true
             Layout.fillWidth: true
@@ -401,7 +411,7 @@ Panel {
               Text {
                 anchors.centerIn: parent
                 text: tabBtn.modelData.label
-                color: tabBtn.selected ? Commons.Color.background : root.fg
+                color: tabBtn.selected ? root.ftPaper : root.fg
                 font.family: root.uiFont
                 font.pixelSize: Commons.Style.font.caption
                 font.bold: true
@@ -639,7 +649,7 @@ Panel {
               Text {
                 anchors.centerIn: parent
                 text: (root.lastAnswer && root.lastAnswer.correct) ? "Next →" : "Check"
-                color: Commons.Color.background
+                color: root.ftPaper
                 font.family: root.uiFont
                 font.pixelSize: Commons.Style.font.body
                 font.bold: true
@@ -884,7 +894,7 @@ Panel {
                 Text {
                   anchors.centerIn: parent
                   text: "Unlock"
-                  color: Commons.Color.background
+                  color: root.ftPaper
                   font.family: root.uiFont
                   font.pixelSize: Commons.Style.font.caption
                   font.bold: true
@@ -1133,7 +1143,7 @@ Panel {
                 Text {
                   anchors.centerIn: parent
                   text: "Import List"
-                  color: Commons.Color.background
+                  color: root.ftPaper
                   font.family: root.uiFont
                   font.pixelSize: Commons.Style.font.caption
                   font.bold: true
